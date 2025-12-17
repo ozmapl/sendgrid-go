@@ -131,10 +131,10 @@ Content-Transfer-Encoding: quoted-printable
 	// Hello Twilio SendGrid!
 }
 
-// TestParseMalformedEmailPanic tests that the parser panics when the email field
-// lacks proper MIME structure (nil Header or malformed content).
-// This test reproduces the bug described in panic_on_sendgrid_parse.md.
-func TestParseMalformedEmailPanic(t *testing.T) {
+// TestParseMalformedEmail tests that the parser handles malformed email fields gracefully.
+// This flow used to cause panic, now it just returns gracefully (either success or error).
+// The email field contains plain text headers without proper MIME structure.
+func TestParseMalformedEmail(t *testing.T) {
 	// Create a multipart form with a malformed "email" field
 	// The email field contains plain text headers without proper MIME structure
 	body := bytes.NewBufferString(
@@ -181,20 +181,18 @@ func TestParseMalformedEmailPanic(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodPost, "", body)
 	req.Header.Set("Content-Type", "multipart/form-data; boundary=xYzZY")
 
-	// This test expects a panic to occur due to the bug
-	// The parseRawEmail function will try to access emailPart.Header.Get("Content-Type")
-	// when emailPart.Header is nil, causing a nil pointer dereference panic
-	defer func() {
-		if r := recover(); r != nil {
-			// Panic occurred as expected
-			t.Logf("Expected panic occurred: %v", r)
-		} else {
-			t.Error("Expected a panic but none occurred")
-		}
-	}()
+	// This flow used to cause panic, now it just returns an error
+	email, err := Parse(req)
 
-	// This should panic
-	_, _ = Parse(req)
+	// Verify that no panic occurred - the function should return an error instead
+	assert.Error(t, err, "Expected an error for malformed multipart content")
+	assert.NotNil(t, email, "Expected email struct to be returned even with error")
+
+	// Even though parsing the raw email failed, the basic fields should still be populated
+	// from the other form fields (headers, from, to, text, etc.)
+	assert.Equal(t, "John Doe <john.doe@example.com>", email.ParsedValues["from"])
+	assert.Equal(t, "inbound@yourdomain.com", email.ParsedValues["to"])
+	assert.Equal(t, "This is a test email body.", email.TextBody)
 }
 
 func TestValidate(t *testing.T) {

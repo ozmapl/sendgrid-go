@@ -118,7 +118,9 @@ func (email *ParsedEmail) parse() error {
 
 	// only included if the raw box is checked
 	if len(email.rawValues["email"]) > 0 {
-		email.parseRawEmail(email.rawValues["email"][0])
+		if err := email.parseRawEmail(email.rawValues["email"][0]); err != nil {
+			return err
+		}
 	}
 
 	// if the client chose not to parse attachments, return as is
@@ -160,11 +162,23 @@ func (email *ParsedEmail) parseAttachments(values map[string][]string) error {
 }
 
 func (email *ParsedEmail) parseRawEmail(rawEmail string) error {
+	// Try splitting by both Unix (\n\n) and Windows (\r\n\r\n) line endings
 	sections := strings.SplitN(rawEmail, "\n\n", 2)
+	if len(sections) < 2 {
+		sections = strings.SplitN(rawEmail, "\r\n\r\n", 2)
+		if len(sections) < 2 {
+			return fmt.Errorf("invalid email format: missing header/body separator")
+		}
+	}
 	email.parseHeaders(sections[0])
 	raw, err := parseMultipart(strings.NewReader(sections[1]), email.Headers["Content-Type"])
 	if err != nil {
 		return err
+	}
+
+	// If raw is nil, the content is not multipart, so we can return early
+	if raw == nil {
+		return nil
 	}
 
 	for {
@@ -172,7 +186,14 @@ func (email *ParsedEmail) parseRawEmail(rawEmail string) error {
 		if err == io.EOF {
 			return nil
 		}
-		rawEmailBody, err := parseMultipart(emailPart, emailPart.Header.Get("Content-Type"))
+		if err != nil {
+			return err
+		}
+		var contentType string
+		if emailPart.Header != nil {
+			contentType = emailPart.Header.Get("Content-Type")
+		}
+		rawEmailBody, err := parseMultipart(emailPart, contentType)
 		if err != nil {
 			return err
 		}
