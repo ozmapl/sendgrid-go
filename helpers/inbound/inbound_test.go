@@ -131,6 +131,72 @@ Content-Transfer-Encoding: quoted-printable
 	// Hello Twilio SendGrid!
 }
 
+// TestParseMalformedEmailPanic tests that the parser panics when the email field
+// lacks proper MIME structure (nil Header or malformed content).
+// This test reproduces the bug described in panic_on_sendgrid_parse.md.
+func TestParseMalformedEmailPanic(t *testing.T) {
+	// Create a multipart form with a malformed "email" field
+	// The email field contains plain text headers without proper MIME structure
+	body := bytes.NewBufferString(
+		"--xYzZY\r\n" +
+			"Content-Disposition: form-data; name=\"headers\"\r\n" +
+			"\r\n" +
+			"Received: by mx0047p1mdw1.sendgrid.net\r\n" +
+			"From: John Doe <john.doe@example.com>\r\n" +
+			"To: inbound@yourdomain.com\r\n" +
+			"Subject: Test Email\r\n" +
+			"MIME-Version: 1.0\r\n" +
+			"Content-Type: multipart/alternative; boundary=\"boundary123\"\r\n" +
+			"--xYzZY\r\n" +
+			"Content-Disposition: form-data; name=\"email\"\r\n" +
+			"\r\n" +
+			"From: john.doe@example.com\r\n" +
+			"To: inbound@yourdomain.com\r\n" +
+			"Subject: Test Email from SendGrid Webhook\r\n" +
+			"\r\n" +
+			"This is a test email body.\r\n" +
+			"--xYzZY\r\n" +
+			"Content-Disposition: form-data; name=\"envelope\"\r\n" +
+			"\r\n" +
+			"{\"to\":[\"inbound@yourdomain.com\"],\"from\":\"john.doe@example.com\"}\r\n" +
+			"--xYzZY\r\n" +
+			"Content-Disposition: form-data; name=\"from\"\r\n" +
+			"\r\n" +
+			"John Doe <john.doe@example.com>\r\n" +
+			"--xYzZY\r\n" +
+			"Content-Disposition: form-data; name=\"to\"\r\n" +
+			"\r\n" +
+			"inbound@yourdomain.com\r\n" +
+			"--xYzZY\r\n" +
+			"Content-Disposition: form-data; name=\"subject\"\r\n" +
+			"\r\n" +
+			"Test Email from SendGrid Webhook\r\n" +
+			"--xYzZY\r\n" +
+			"Content-Disposition: form-data; name=\"text\"\r\n" +
+			"\r\n" +
+			"This is a test email body.\r\n" +
+			"--xYzZY--\r\n",
+	)
+
+	req, _ := http.NewRequest(http.MethodPost, "", body)
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=xYzZY")
+
+	// This test expects a panic to occur due to the bug
+	// The parseRawEmail function will try to access emailPart.Header.Get("Content-Type")
+	// when emailPart.Header is nil, causing a nil pointer dereference panic
+	defer func() {
+		if r := recover(); r != nil {
+			// Panic occurred as expected
+			t.Logf("Expected panic occurred: %v", r)
+		} else {
+			t.Error("Expected a panic but none occurred")
+		}
+	}()
+
+	// This should panic
+	_, _ = Parse(req)
+}
+
 func TestValidate(t *testing.T) {
 	tests := []struct {
 		name          string
